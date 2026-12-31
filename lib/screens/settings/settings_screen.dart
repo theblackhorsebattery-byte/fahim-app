@@ -261,7 +261,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 20),
           const Center(
             child: Text(
-              'تطبيق فَهيم — الإصدار 1.0.0\nالتقييم الدلالي والاستيعاب الذكي',
+              'تطبيق فَهيم — الإصدار 1.1.0\nالتقييم الدلالي والاستيعاب الذكي',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12, color: Colors.grey),
             ),

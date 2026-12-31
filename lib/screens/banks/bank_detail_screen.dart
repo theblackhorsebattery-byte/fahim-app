@@ -193,9 +193,9 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                 value: 'import',
                 child: Row(
                   children: [
-                    Icon(Icons.upload_file_rounded, size: 19),
+                    Icon(Icons.description_rounded, size: 19),
                     SizedBox(width: 8),
-                    Text('استيراد Excel / CSV / PDF / ملاحظات'),
+                    Text('استيراد ملف TXT / Excel / CSV / PDF'),
                   ],
                 ),
               ),
@@ -266,8 +266,8 @@ class _BankDetailScreenState extends State<BankDetailScreen> {
                             ),
                           ),
                         ),
-                        icon: const Icon(Icons.upload_file_rounded, size: 17),
-                        label: const Text('استيراد'),
+                        icon: const Icon(Icons.description_rounded, size: 17),
+                        label: const Text('استيراد TXT'),
                       ),
                     ],
                   ),

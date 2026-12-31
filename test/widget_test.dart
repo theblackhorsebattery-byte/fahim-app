@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:fahim_app/models/question.dart';
 import 'package:fahim_app/models/question_bank.dart';
 import 'package:fahim_app/services/arabic_nlp_engine.dart';
@@ -66,7 +68,7 @@ void main() {
     });
   });
 
-  group('ImportExportService & notes parser', () {
+  group('ImportExportService & TXT/Text parser', () {
     test('roundtrips shared bank code accurately', () {
       final bank = QuestionBank(
         id: 'b-test',
@@ -95,20 +97,64 @@ void main() {
       expect(decoded.questions.first.text, 'ما وظيفة النواة؟');
     });
 
-    test('parses Arabic Q/A notes locally', () {
-      const notes = '''
-س: ما هي وحدة بناء الكائن الحي؟
-ج: الخلية هي وحدة البناء والوظيفة في جسم الكائن الحي.
-س: ما هو الغاز اللازم للتنفس؟
-ج: غاز الأكسجين ضروري لإنتاج الطاقة داخل الخلايا.
-''';
-      final qs = GeminiAiService.parseNotesLocally(
+    test('parses Arabic Q/A TXT with metadata tags and UTF-8 BOM', () {
+      const txt = '\uFEFF# ملف تجريبي\n'
+          'س: ما وظيفة القلب؟\n'
+          'ج: يضخ الدم المحمل بالأكسجين والغذاء إلى جميع أنحاء الجسم.\n'
+          'العناصر: ضخ الدم؛ الأكسجين والغذاء\n'
+          'الوحدة: الجهاز الدوري\n'
+          'الصعوبة: سهل\n'
+          'شرح: القلب مثل المضخة التي توزع الدم.\n'
+          '---\n'
+          'س2: ما وحدة بناء الكائن الحي؟\n'
+          'ج2: الخلية هي وحدة البناء والوظيفة\n'
+          'في جميع الكائنات الحية.\n';
+      final bytes = Uint8List.fromList(utf8.encode(txt));
+      final qs = ImportExportService.parseTxtBytes(
+        bytes,
         bankId: 'b1',
-        rawText: notes,
         defaultUnit: 'الأحياء',
       );
       expect(qs.length, 2);
-      expect(qs.first.unitTag, 'الأحياء');
+      expect(qs[0].unitTag, 'الجهاز الدوري');
+      expect(qs[0].difficulty, Difficulty.easy);
+      expect(qs[0].keyElements, ['ضخ الدم', 'الأكسجين والغذاء']);
+      expect(qs[0].simplifiedExplanation, 'القلب مثل المضخة التي توزع الدم.');
+      expect(qs[1].unitTag, 'الأحياء');
+      expect(qs[1].modelAnswer.contains('في جميع الكائنات الحية'), isTrue);
+    });
+
+    test('parses pipe-delimited single-line TXT format', () {
+      const txt = '''
+السؤال | الإجابة | العناصر | الصعوبة | الوحدة
+ما وظيفة النواة؟ | تتحكم في الخلية وتحمل المادة الوراثية | التحكم؛ المادة الوراثية | متوسط | الخلية
+ما هو مصدر الطاقة على الأرض؟ | الشمس هي المصدر الرئيسي للطاقة | الشمس؛ الطاقة | سهل | الطاقة
+''';
+      final qs = GeminiAiService.parseNotesLocally(
+        bankId: 'b1',
+        rawText: txt,
+        defaultUnit: 'عام',
+      );
+      expect(qs.length, 2);
+      expect(qs[0].unitTag, 'الخلية');
+      expect(qs[1].difficulty, Difficulty.easy);
+    });
+
+    test('parses blank-line separated question/answer blocks', () {
+      const txt = '''
+ما أهمية الأكسجين للكائنات الحية؟
+يساعد في عملية التنفس الخلوي وإنتاج الطاقة اللازمة للحياة.
+
+لماذا تبدو أوراق النبات خضراء؟
+بسبب وجود صبغة الكلوروفيل داخل البلاستيدات الخضراء.
+''';
+      final qs = GeminiAiService.parseNotesLocally(
+        bankId: 'b1',
+        rawText: txt,
+        defaultUnit: 'العلوم',
+      );
+      expect(qs.length, 2);
+      expect(qs.first.text, 'ما أهمية الأكسجين للكائنات الحية؟');
     });
   });
 }

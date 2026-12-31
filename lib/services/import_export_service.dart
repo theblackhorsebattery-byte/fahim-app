@@ -242,7 +242,7 @@ class ImportExportService {
     List<String> keys;
     if (cols.length >= 3 && cols[2].trim().isNotEmpty) {
       keys = cols[2]
-          .split(RegExp(r'[;|،,]'))
+          .split(RegExp(r'[;؛|،,]'))
           .map((e) => e.trim())
           .where((e) => e.isNotEmpty)
           .toList();
@@ -270,6 +270,45 @@ class ImportExportService {
       unitTag: unit,
       simplifiedExplanation: expl,
     );
+  }
+
+  /// Parse all questions & answers from a plain UTF-8 .txt file
+  static List<Question> parseTxtBytes(
+    Uint8List bytes, {
+    required String bankId,
+    String defaultUnit = 'مستورد من TXT',
+  }) {
+    var content = utf8.decode(bytes, allowMalformed: true);
+    if (content.startsWith('\uFEFF')) {
+      content = content.substring(1);
+    }
+    return GeminiAiService.parseNotesLocally(
+      bankId: bankId,
+      rawText: content,
+      defaultUnit: defaultUnit,
+    );
+  }
+
+  /// Export a ready-to-edit Arabic TXT template showing supported formats
+  static String buildTxtTemplate() {
+    return '''# نموذج ملف أسئلة وإجابات لتطبيق فَهيم (TXT)
+# يمكنك حذف الأسطر التي تبدأ بـ # أو تركها، التطبيق يتجاهلها تلقائياً.
+
+س: ما المقصود بعملية البناء الضوئي في النبات، وما أهم نواتجها؟
+ج: هي عملية حيوية يقوم فيها النبات بامتصاص ضوء الشمس والماء وثاني أكسيد الكربون لتصنيع الغذاء (السكر) وإطلاق غاز الأكسجين.
+العناصر: ضوء الشمس؛ الماء وثاني أكسيد الكربون؛ إنتاج الغذاء؛ إطلاق الأكسجين
+الوحدة: البناء الضوئي
+الصعوبة: سهل
+شرح: النبات يصنع طعامه بنفسه باستخدام الشمس والماء ويطلق لنا الأكسجين.
+---
+س: ما وظيفة القلب في جسم الإنسان؟
+ج: يضخ القلب الدم المحمل بالأكسجين والغذاء إلى جميع أنحاء الجسم عبر الأوعية الدموية.
+الوحدة: الجهاز الدوري
+الصعوبة: متوسط
+---
+# أو يمكنك كتابة كل سؤال وإجابة في سطر واحد مفصول بعلامة | :
+ما وحدة بناء الكائن الحي؟ | الخلية هي وحدة البناء والوظيفة في جسم الكائن الحي | الخلية؛ وحدة البناء؛ وحدة الوظيفة | سهل | الخلية
+''';
   }
 
   /// Export a CSV template string so teachers can easily fill it in Excel

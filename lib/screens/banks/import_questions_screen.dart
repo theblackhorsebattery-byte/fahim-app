@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../data/app_store.dart';
 import '../../models/question.dart';
@@ -7,6 +8,7 @@ import '../../models/question_bank.dart';
 import '../../services/gemini_ai_service.dart';
 import '../../services/import_export_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/mastery_badge.dart';
 
 class ImportQuestionsScreen extends StatefulWidget {
   final AppStore store;
@@ -36,6 +38,47 @@ class _ImportQuestionsScreenState extends State<ImportQuestionsScreen> {
     super.dispose();
   }
 
+  String get _resolvedDefaultUnit =>
+      _unitCtrl.text.trim().isEmpty ? 'درس مستورد' : _unitCtrl.text.trim();
+
+  Future<void> _pickTxtFile() async {
+    setState(() {
+      _loading = true;
+      _statusMessage = 'جاري قراءة ملف TXT واستخراج الأسئلة...';
+    });
+    try {
+      final file = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['txt'],
+      );
+      if (file == null) {
+        setState(() {
+          _loading = false;
+          _statusMessage = '';
+        });
+        return;
+      }
+      final bytes = await file.readAsBytes();
+      final parsed = ImportExportService.parseTxtBytes(
+        bytes,
+        bankId: widget.bank.id,
+        defaultUnit: _resolvedDefaultUnit,
+      );
+      setState(() {
+        _previewQuestions = parsed;
+        _statusMessage = parsed.isEmpty
+            ? 'لم يُعثر على أسئلة صالحة في ملف TXT. جرّب صيغة (س: ... / ج: ...) أو (السؤال | الإجابة).'
+            : 'تم استخراج ${parsed.length} سؤالاً وإجابة من ملف ${file.name} دفعة واحدة!';
+      });
+    } catch (e) {
+      setState(() {
+        _statusMessage = 'تعذّر قراءة ملف TXT: $e';
+      });
+    } finally {
+      setState(() => _loading = false);
+    }
+  }
+
   Future<void> _pickSpreadsheet() async {
     setState(() {
       _loading = true;
@@ -56,16 +99,12 @@ class _ImportQuestionsScreenState extends State<ImportQuestionsScreen> {
           ? ImportExportService.parseExcelBytes(
               bytes,
               bankId: widget.bank.id,
-              defaultUnit: _unitCtrl.text.trim().isEmpty
-                  ? 'مستورد من Excel'
-                  : _unitCtrl.text.trim(),
+              defaultUnit: _resolvedDefaultUnit,
             )
           : ImportExportService.parseCsvBytes(
               bytes,
               bankId: widget.bank.id,
-              defaultUnit: _unitCtrl.text.trim().isEmpty
-                  ? 'مستورد من CSV'
-                  : _unitCtrl.text.trim(),
+              defaultUnit: _resolvedDefaultUnit,
             );
       setState(() {
         _previewQuestions = parsed;
@@ -103,9 +142,7 @@ class _ImportQuestionsScreenState extends State<ImportQuestionsScreen> {
       final parsed = await ImportExportService.parsePdfBytes(
         bytes,
         bankId: widget.bank.id,
-        defaultUnit: _unitCtrl.text.trim().isEmpty
-            ? 'مستورد من PDF'
-            : _unitCtrl.text.trim(),
+        defaultUnit: _resolvedDefaultUnit,
         apiKey: widget.store.profile.geminiApiKey,
       );
       setState(() {
@@ -125,31 +162,46 @@ class _ImportQuestionsScreenState extends State<ImportQuestionsScreen> {
     final text = _notesCtrl.text.trim();
     if (text.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('الصق ملاحظاتك الدراسية أولاً.')),
+        const SnackBar(content: Text('الصق الأسئلة والملاحظات أو اختر ملف TXT أولاً.')),
       );
       return;
     }
     setState(() {
       _loading = true;
-      _statusMessage = widget.store.profile.geminiApiKey.isNotEmpty
-          ? 'جاري التحويل الذكي عبر Gemini...'
-          : 'جاري تحليل الملاحظات وتوليد الأسئلة محلياً...';
+      _statusMessage = 'جاري تحليل النص واستخراج الأسئلة والإجابات...';
     });
-    final parsed = await GeminiAiService.generateQuestionsFromNotes(
+    // Use deterministic instant parser first so structured Q/A blocks are never altered.
+    var parsed = GeminiAiService.parseNotesLocally(
       bankId: widget.bank.id,
-      notesText: text,
-      defaultUnit: _unitCtrl.text.trim().isEmpty
-          ? 'ملاحظات نصية'
-          : _unitCtrl.text.trim(),
-      apiKey: widget.store.profile.geminiApiKey,
+      rawText: text,
+      defaultUnit: _resolvedDefaultUnit,
     );
+    if (parsed.isEmpty && widget.store.profile.geminiApiKey.isNotEmpty) {
+      parsed = await GeminiAiService.generateQuestionsFromNotes(
+        bankId: widget.bank.id,
+        notesText: text,
+        defaultUnit: _resolvedDefaultUnit,
+        apiKey: widget.store.profile.geminiApiKey,
+      );
+    }
     setState(() {
       _loading = false;
       _previewQuestions = parsed;
       _statusMessage = parsed.isEmpty
-          ? 'لم نستطع استخراج أسئلة. جرّب صيغة (س: ... / ج: ...) أو (المفهوم: التعريف).'
-          : 'تم توليد ${parsed.length} سؤالاً بنجاح — راجعها ثم اضغط حفظ!';
+          ? 'لم نستطع استخراج أسئلة. جرّب صيغة (س: ... / ج: ...) أو (السؤال | الإجابة).'
+          : 'تم استخراج ${parsed.length} سؤالاً بنجاح — راجعها ثم اضغط حفظ!';
     });
+  }
+
+  void _insertSampleTxt() {
+    setState(() {
+      _notesCtrl.text = ImportExportService.buildTxtTemplate();
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('تم إدراج نموذج جاهز — اضغط «تحويل النص إلى أسئلة» لتجربته.'),
+      ),
+    );
   }
 
   Future<void> _commitImported() async {
@@ -173,12 +225,12 @@ class _ImportQuestionsScreenState extends State<ImportQuestionsScreen> {
       length: 3,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('استيراد الأسئلة بمرونة'),
+          title: const Text('استيراد الأسئلة دفعة واحدة'),
           bottom: const TabBar(
             tabs: [
+              Tab(icon: Icon(Icons.description_rounded), text: 'ملف TXT / نص'),
               Tab(icon: Icon(Icons.table_chart_rounded), text: 'Excel / CSV'),
               Tab(icon: Icon(Icons.picture_as_pdf_rounded), text: 'PDF'),
-              Tab(icon: Icon(Icons.notes_rounded), text: 'ملاحظات نصية'),
             ],
           ),
         ),
@@ -214,7 +266,171 @@ class _ImportQuestionsScreenState extends State<ImportQuestionsScreen> {
             Expanded(
               child: TabBarView(
                 children: [
-                  // Tab 1: Excel / CSV
+                  // Tab 1: TXT file & direct paste (Default!)
+                  ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(Icons.bolt_rounded,
+                                      color: AppColors.primary, size: 22),
+                                  SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      'أسرع طريقة: استيراد ملف TXT واحد',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 15.5,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'ضع كل الأسئلة بإجاباتها في ملف نصي واحد (.txt) بترميز UTF-8 بأي صيغة من التالية:\n'
+                                '• س: نص السؤال  ثم  ج: الإجابة النموذجية\n'
+                                '• سطر واحد: السؤال | الإجابة | العناصر | الصعوبة | الوحدة\n'
+                                '• خيارات إضافية داخل كل سؤال: العناصر: ، الوحدة: ، الصعوبة: ، شرح:',
+                                style: TextStyle(
+                                  fontSize: 12.8,
+                                  height: 1.55,
+                                  color: isDark
+                                      ? Colors.white70
+                                      : AppColors.textSecondaryLight,
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              ElevatedButton.icon(
+                                onPressed: _loading ? null : _pickTxtFile,
+                                icon: const Icon(Icons.upload_file_rounded),
+                                label: const Text('اختيار ملف TXT من الجهاز'),
+                                style: ElevatedButton.styleFrom(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 14),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: () {
+                                        Clipboard.setData(
+                                          ClipboardData(
+                                            text: ImportExportService
+                                                .buildTxtTemplate(),
+                                          ),
+                                        );
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                                'تم نسخ نموذج ملف TXT للحافظة!'),
+                                          ),
+                                        );
+                                      },
+                                      icon: const Icon(Icons.copy_rounded,
+                                          size: 16),
+                                      label: const Text('نسخ النموذج'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: () {
+                                        SharePlus.instance.share(
+                                          ShareParams(
+                                            subject: 'نموذج أسئلة فَهيم TXT',
+                                            text: ImportExportService
+                                                .buildTxtTemplate(),
+                                          ),
+                                        );
+                                      },
+                                      icon: const Icon(Icons.share_rounded,
+                                          size: 16),
+                                      label: const Text('مشاركة نموذج'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _notesCtrl,
+                        maxLines: 7,
+                        textDirection: TextDirection.rtl,
+                        decoration: const InputDecoration(
+                          labelText: 'أو الصق محتوى الأسئلة والإجابات هنا مباشرة',
+                          alignLabelWithHint: true,
+                          hintText:
+                              'س: ما وظيفة القلب؟\nج: يضخ الدم المحمل بالأكسجين والغذاء لجميع أنحاء الجسم.\n---\nس: ما وحدة بناء الكائن الحي؟\nج: الخلية.',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              onPressed: _loading ? null : _convertNotes,
+                              icon: const Icon(Icons.auto_awesome_rounded),
+                              label: const Text('تحويل النص إلى أسئلة'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton.outlined(
+                            tooltip: 'لصق من الحافظة',
+                            onPressed: _loading
+                                ? null
+                                : () async {
+                                    final data = await Clipboard.getData(
+                                      Clipboard.kTextPlain,
+                                    );
+                                    final txt = data?.text?.trim() ?? '';
+                                    if (!context.mounted) return;
+                                    if (txt.isEmpty) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content:
+                                              Text('الحافظة فارغة حالياً.'),
+                                        ),
+                                      );
+                                      return;
+                                    }
+                                    setState(() => _notesCtrl.text = txt);
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'تم لصق النص — اضغط «تحويل النص إلى أسئلة».',
+                                        ),
+                                      ),
+                                    );
+                                  },
+                            icon: const Icon(Icons.content_paste_rounded),
+                          ),
+                          const SizedBox(width: 6),
+                          OutlinedButton(
+                            onPressed: _loading ? null : _insertSampleTxt,
+                            child: const Text('مثال'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      _buildStatusAndPreview(),
+                    ],
+                  ),
+
+                  // Tab 2: Excel / CSV
                   ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
@@ -268,7 +484,7 @@ class _ImportQuestionsScreenState extends State<ImportQuestionsScreen> {
                     ],
                   ),
 
-                  // Tab 2: PDF
+                  // Tab 3: PDF
                   ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
@@ -303,30 +519,6 @@ class _ImportQuestionsScreenState extends State<ImportQuestionsScreen> {
                             ],
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildStatusAndPreview(),
-                    ],
-                  ),
-
-                  // Tab 3: Text Notes
-                  ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      TextField(
-                        controller: _notesCtrl,
-                        maxLines: 7,
-                        decoration: const InputDecoration(
-                          labelText: 'الصق ملاحظاتك أو ملخص الدرس هنا',
-                          hintText:
-                              'مثال:\nالبناء الضوئي: عملية يقوم فيها النبات بامتصاص ضوء الشمس والماء لإنتاج الغذاء والأكسجين.\nأو:\nس: ما وظيفة القلب؟\nج: يضخ الدم لجميع أنحاء الجسم.',
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      ElevatedButton.icon(
-                        onPressed: _loading ? null : _convertNotes,
-                        icon: const Icon(Icons.auto_awesome_rounded),
-                        label: const Text('تحويل الملاحظات إلى أسئلة'),
                       ),
                       const SizedBox(height: 12),
                       _buildStatusAndPreview(),
@@ -372,27 +564,91 @@ class _ImportQuestionsScreenState extends State<ImportQuestionsScreen> {
               ),
             ),
           ),
+        if (_previewQuestions.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                Text(
+                  'معاينة الأسئلة الجاهزة للحفظ (${_previewQuestions.length}):',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: () => setState(() => _previewQuestions.clear()),
+                  child: const Text('مسح الكل'),
+                ),
+              ],
+            ),
+          ),
         ..._previewQuestions.asMap().entries.map((entry) {
           final idx = entry.key;
           final q = entry.value;
           return Card(
             margin: const EdgeInsets.only(bottom: 8),
-            child: ListTile(
-              title: Text(
-                '${idx + 1}. ${q.text}',
-                style:
-                    const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-              ),
-              subtitle: Text(
-                'الإجابة: ${q.modelAnswer}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12),
-              ),
-              trailing: IconButton(
-                icon: const Icon(Icons.close_rounded, color: AppColors.urgent),
-                onPressed: () =>
-                    setState(() => _previewQuestions.removeAt(idx)),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 10, 14, 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            DifficultyBadge(difficulty: q.difficulty),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                q.unitTag,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.secondary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '• ${q.keyElements.length} عناصر',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Colors.grey,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '${idx + 1}. ${q.text}',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'الإجابة: ${q.modelAnswer}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded,
+                        color: AppColors.urgent, size: 20),
+                    onPressed: () =>
+                        setState(() => _previewQuestions.removeAt(idx)),
+                  ),
+                ],
               ),
             ),
           );

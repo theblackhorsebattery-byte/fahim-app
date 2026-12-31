@@ -215,72 +215,242 @@ $notesText
     );
   }
 
-  /// Smart local Arabic notes-to-Q&A converter (works 100% offline).
+  /// Smart local Arabic TXT / notes-to-Q&A converter (works 100% offline).
   /// Supports:
-  /// 1) Q/A pairs: "س: ... \n ج: ..." or "السؤال: ... الإجابة: ..."
-  /// 2) Colon definitions: "البناء الضوئي: عملية يقوم فيها النبات..."
-  /// 3) Paragraph sentences turned into comprehension prompts
+  /// 1) Explicit Q/A pairs with optional metadata:
+  ///    س: ... (or س1: / السؤال: / Q:)
+  ///    ج: ... (or الإجابة: / الحل: / A:)
+  ///    العناصر: عنصر1؛ عنصر2 (optional)
+  ///    الوحدة: الدرس الأول (optional)
+  ///    الصعوبة: سهل|متوسط|متقدم (optional)
+  ///    شرح: شرح مبسط (optional)
+  /// 2) Single-line separated pairs: "السؤال | الإجابة | العناصر | الصعوبة | الوحدة" or "::" or "=>" or tab
+  /// 3) Blank-line separated Q&A blocks where first line ends with ؟/?
+  /// 4) Colon definitions: "البناء الضوئي: عملية يقوم فيها النبات..."
+  /// 5) Paragraph sentences turned into comprehension prompts
   static List<Question> parseNotesLocally({
     required String bankId,
     required String rawText,
     required String defaultUnit,
   }) {
+    final cleanedRaw = rawText.replaceAll('\uFEFF', '').trim();
+    if (cleanedRaw.isEmpty) return [];
+
     final questions = <Question>[];
-    final lines = rawText
-        .split(RegExp(r'\r?\n'))
+    final rawLines = cleanedRaw.split(RegExp(r'\r?\n'));
+    final lines = rawLines
         .map((l) => l.trim())
-        .where((l) => l.isNotEmpty)
+        .where((l) =>
+            l.isNotEmpty &&
+            !RegExp(r'^[-=_*]{3,}$').hasMatch(l) &&
+            !l.startsWith('#'))
         .toList();
 
-    // Strategy 1: Explicit Q / A markers
+    // Strategy 1: Explicit Q / A markers with optional metadata tags
     String? currentQ;
     final qaBuffer = StringBuffer();
+    List<String> currentKeys = [];
+    String? currentUnit;
+    Difficulty? currentDiff;
+    String? currentExplain;
     bool inAnswer = false;
-    final qMarker = RegExp(r'^(?:س|سؤال|السؤال|q|question|\d+[\.\-\)])\s*[:\-]?\s*(.+)', caseSensitive: false);
-    final aMarker = RegExp(r'^(?:ج|اجابة|إجابة|الاجابة|الإجابة|a|answer)\s*[:\-]\s*(.+)', caseSensitive: false);
+
+    final qMarker = RegExp(
+      r'^(?:(?:س|سؤال|السؤال|q|question)\s*\d*|\d+\s*[\.\-\)])\s*[:\-–.]?\s*(.+)',
+      caseSensitive: false,
+    );
+    final explicitQPrefix = RegExp(
+      r'^(?:س|سؤال|السؤال|q|question)\s*\d*\s*[:\-–.]',
+      caseSensitive: false,
+    );
+    final aMarker = RegExp(
+      r'^(?:ج|جواب|الجواب|اجابة|إجابة|الاجابة|الإجابة|الحل|a|answer)\s*\d*\s*[:\-–.]\s*(.+)',
+      caseSensitive: false,
+    );
+    final keysMarker = RegExp(
+      r'^(?:العناصر|عناصر|الكلمات المفتاحية|كلمات مفتاحية|مفتاحية|keys|keywords)\s*[:\-–]\s*(.+)',
+      caseSensitive: false,
+    );
+    final unitMarker = RegExp(
+      r'^(?:الوحدة|وحدة|الدرس|درس|الموضوع|موضوع|unit|topic)\s*[:\-–]\s*(.+)',
+      caseSensitive: false,
+    );
+    final diffMarker = RegExp(
+      r'^(?:الصعوبة|صعوبة|المستوى|مستوى|difficulty)\s*[:\-–]\s*(.+)',
+      caseSensitive: false,
+    );
+    final explainMarker = RegExp(
+      r'^(?:الشرح|شرح|شرح مبسط|ملاحظة|توضيح|explanation)\s*[:\-–]\s*(.+)',
+      caseSensitive: false,
+    );
 
     void flushQa() {
       if (currentQ != null && qaBuffer.toString().trim().isNotEmpty) {
         final ans = qaBuffer.toString().trim();
+        final resolvedKeys = currentKeys.isNotEmpty
+            ? currentKeys
+            : ArabicNlpEngine.extractKeyElements(ans);
         questions.add(Question(
           id: _uuid.v4(),
           bankId: bankId,
           text: currentQ!.trim(),
           modelAnswer: ans,
-          keyElements: ArabicNlpEngine.extractKeyElements(ans),
-          unitTag: defaultUnit,
+          keyElements: resolvedKeys,
+          difficulty: currentDiff ?? Difficulty.medium,
+          unitTag: (currentUnit?.trim().isNotEmpty == true)
+              ? currentUnit!.trim()
+              : defaultUnit,
+          simplifiedExplanation: (currentExplain?.trim().isNotEmpty == true)
+              ? currentExplain!.trim()
+              : null,
         ));
       }
       currentQ = null;
       qaBuffer.clear();
+      currentKeys = [];
+      currentUnit = null;
+      currentDiff = null;
+      currentExplain = null;
       inAnswer = false;
     }
 
     for (final line in lines) {
-      final aMatch = aMarker.firstMatch(line);
-      if (aMatch != null && currentQ != null) {
-        inAnswer = true;
-        qaBuffer.write(aMatch.group(1)!.trim());
-        continue;
+      if (currentQ != null) {
+        final kMatch = keysMarker.firstMatch(line);
+        if (kMatch != null) {
+          currentKeys = kMatch
+              .group(1)!
+              .split(RegExp(r'[;؛|،,]'))
+              .map((e) => e.trim())
+              .where((e) => e.isNotEmpty)
+              .toList();
+          inAnswer = false;
+          continue;
+        }
+        final uMatch = unitMarker.firstMatch(line);
+        if (uMatch != null) {
+          currentUnit = uMatch.group(1)!.trim();
+          inAnswer = false;
+          continue;
+        }
+        final dMatch = diffMarker.firstMatch(line);
+        if (dMatch != null) {
+          currentDiff = Difficulty.fromString(dMatch.group(1)!.trim());
+          inAnswer = false;
+          continue;
+        }
+        final eMatch = explainMarker.firstMatch(line);
+        if (eMatch != null) {
+          currentExplain = eMatch.group(1)!.trim();
+          inAnswer = false;
+          continue;
+        }
+        final aMatch = aMarker.firstMatch(line);
+        if (aMatch != null) {
+          inAnswer = true;
+          if (qaBuffer.isNotEmpty) qaBuffer.write(' ');
+          qaBuffer.write(aMatch.group(1)!.trim());
+          continue;
+        }
       }
+
       final qMatch = qMarker.firstMatch(line);
       if (qMatch != null &&
-          (line.contains('؟') ||
-              line.contains('?') ||
-              RegExp(r'^(?:س|سؤال|السؤال|q|question)\s*[:\-]', caseSensitive: false)
-                  .hasMatch(line))) {
+          (explicitQPrefix.hasMatch(line) ||
+              line.contains('؟') ||
+              line.contains('?'))) {
         flushQa();
         currentQ = qMatch.group(1)!.trim();
         continue;
       }
+
       if (inAnswer) {
         qaBuffer.write(' $line');
+      } else if (currentQ != null && qaBuffer.isEmpty && !line.contains(':')) {
+        // Continuation of a multi-line question before answer starts
+        currentQ = '${currentQ!} $line';
       }
     }
     flushQa();
     if (questions.isNotEmpty) return questions;
 
-    // Strategy 2: Term: Definition lines
+    // Strategy 2: Single-line delimited pairs (|, ::, =>, or tab)
+    for (final line in lines) {
+      List<String> parts = [];
+      if (line.contains('|')) {
+        parts = line.split('|').map((p) => p.trim()).toList();
+      } else if (line.contains('::')) {
+        parts = line.split('::').map((p) => p.trim()).toList();
+      } else if (line.contains('=>')) {
+        parts = line.split('=>').map((p) => p.trim()).toList();
+      } else if (line.contains('\t')) {
+        parts = line.split('\t').map((p) => p.trim()).toList();
+      }
+
+      if (parts.length >= 2 && parts[0].length >= 3 && parts[1].length >= 2) {
+        final qText = parts[0].replaceFirst(RegExp(r'^\d+[\.\-\)]\s*'), '').trim();
+        final ans = parts[1].trim();
+        if (qText.isEmpty || ans.isEmpty) continue;
+        final lowerQ = qText.toLowerCase();
+        if (lowerQ == 'السؤال' || lowerQ == 'question') continue;
+
+        final keys = (parts.length >= 3 && parts[2].isNotEmpty)
+            ? parts[2]
+                .split(RegExp(r'[;؛،,]'))
+                .map((e) => e.trim())
+                .where((e) => e.isNotEmpty)
+                .toList()
+            : ArabicNlpEngine.extractKeyElements(ans);
+        final diff = parts.length >= 4 && parts[3].isNotEmpty
+            ? Difficulty.fromString(parts[3])
+            : Difficulty.medium;
+        final unit = (parts.length >= 5 && parts[4].isNotEmpty)
+            ? parts[4]
+            : defaultUnit;
+        final expl = (parts.length >= 6 && parts[5].isNotEmpty)
+            ? parts[5]
+            : null;
+        questions.add(Question(
+          id: _uuid.v4(),
+          bankId: bankId,
+          text: qText,
+          modelAnswer: ans,
+          keyElements: keys,
+          difficulty: diff,
+          unitTag: unit,
+          simplifiedExplanation: expl,
+        ));
+      }
+    }
+    if (questions.isNotEmpty) return questions;
+
+    // Strategy 3: Blank-line separated Q&A blocks (first line ends with ؟ or ?)
+    final blocks = cleanedRaw.split(RegExp(r'\r?\n\s*\r?\n+'));
+    for (final block in blocks) {
+      final bLines = block
+          .split(RegExp(r'\r?\n'))
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty && !l.startsWith('#') && !RegExp(r'^[-=_*]{3,}$').hasMatch(l))
+          .toList();
+      if (bLines.length >= 2 &&
+          (bLines.first.endsWith('؟') || bLines.first.endsWith('?'))) {
+        final qText = bLines.first.replaceFirst(RegExp(r'^\d+[\.\-\)]\s*'), '').trim();
+        final ans = bLines.skip(1).join(' ').trim();
+        if (qText.isNotEmpty && ans.isNotEmpty) {
+          questions.add(Question(
+            id: _uuid.v4(),
+            bankId: bankId,
+            text: qText,
+            modelAnswer: ans,
+            keyElements: ArabicNlpEngine.extractKeyElements(ans),
+            unitTag: defaultUnit,
+          ));
+        }
+      }
+    }
+    if (questions.isNotEmpty) return questions;
+
+    // Strategy 4: Term: Definition lines
     for (final line in lines) {
       final cleanLine = line.replaceFirst(RegExp(r'^[•\-\*\d\.\)\s]+'), '').trim();
       final colonIdx = cleanLine.indexOf(':');
@@ -304,12 +474,12 @@ $notesText
     }
     if (questions.isNotEmpty) return questions;
 
-    // Strategy 3: Split informative sentences into study prompts
-    final sentences = rawText
+    // Strategy 5: Split informative sentences into study prompts
+    final sentences = cleanedRaw
         .split(RegExp(r'[\.\n؟]+'))
         .map((s) => s.trim())
         .where((s) => s.split(' ').length >= 5)
-        .take(10)
+        .take(15)
         .toList();
     for (final s in sentences) {
       final words = s.split(RegExp(r'\s+'));
