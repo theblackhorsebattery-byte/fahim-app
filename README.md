@@ -3,10 +3,12 @@
 تطبيق أندرويد متكامل (Flutter + Material 3 + RTL عربي بالكامل) لتقييم مدى استيعاب الطالب للمادة بالصوت والكتابة، مع أدوار **المعلم** و**الطالب**، ومحرك تقييم دلالي يعمل أوفلاين بالكامل (مع دعم اختياري لـ **Gemini 2.5 Flash**).
 
 ## 📥 تحميل ملف APK مباشرة
-انتقل إلى قسم **[الإصدارات (Releases)](https://github.com/theblackhorsebattery-byte/fahim-app/releases/latest)** وحمّل ملف **`fahim-v1.0.0.apk`** وثبّته على هاتفك الأندرويد.
+اضغط هنا للتحميل المباشر على هاتفك الأندرويد:
+- **[تحميل تطبيق فَهيم APK (63 MB) — fahim-v1.0.0.apk](https://github.com/theblackhorsebattery-byte/fahim-app/raw/main/releases/fahim-v1.0.0.apk)**
 
 - **التوافق**: Android 7.0+ (`minSdk 24`) حتى Android 16 (`targetSdk 36`)
 - **المعماريات المدعومة**: `arm64-v8a` • `armeabi-v7a` • `x86_64`
+- **SHA-256**: `dd7809abf1b6933b0ec20f9f86adc923cbf08c17db1ebb311702b81de6b92639`
 
 ## ✨ المميزات الرئيسية
 - **دور المعلم ودور الطالب**: إنشاء بنوك الأسئلة ومشاركتها برمز `FAHIM-BANK:...` أو الكود القصير، واستيراد تقارير الطلاب عبر `FAHIM-RES:...` بدون الحاجة لسيرفر.
